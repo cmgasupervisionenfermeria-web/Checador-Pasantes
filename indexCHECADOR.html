@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Checador de Pasantes — CMGA</title>
+<style>
+  :root {
+    --navy: #1B3A6B;
+    --teal: #1A8A6F;
+    --bg: #F4F6F8;
+    --card: #FFFFFF;
+    --text: #22303F;
+    --danger: #C0392B;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: Arial, Helvetica, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  header {
+    width: 100%;
+    background: var(--navy);
+    color: white;
+    padding: 18px 20px;
+    text-align: center;
+  }
+  header h1 { margin: 0; font-size: 20px; }
+  header p { margin: 4px 0 0; font-size: 13px; opacity: 0.85; }
+
+  .card {
+    background: var(--card);
+    border-radius: 12px;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.08);
+    padding: 24px;
+    margin-top: 24px;
+    width: 100%;
+    max-width: 480px;
+  }
+
+  label { font-size: 14px; font-weight: bold; display: block; margin-bottom: 6px; }
+
+  select {
+    width: 100%;
+    padding: 10px;
+    border-radius: 8px;
+    border: 1px solid #ccc;
+    font-size: 15px;
+    margin-bottom: 18px;
+    background: white;
+  }
+
+  .video-wrap {
+    position: relative;
+    width: 100%;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #000;
+    margin-bottom: 16px;
+    aspect-ratio: 4/3;
+  }
+  video, canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
+  canvas { display: none; }
+
+  .btn {
+    width: 100%;
+    padding: 14px;
+    border: none;
+    border-radius: 8px;
+    font-size: 16px;
+    font-weight: bold;
+    cursor: pointer;
+    color: white;
+    transition: opacity 0.15s;
+  }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-primary { background: var(--teal); }
+  .btn-secondary { background: var(--navy); margin-top: 10px; }
+
+  #status {
+    margin-top: 16px;
+    padding: 14px;
+    border-radius: 8px;
+    font-size: 14px;
+    text-align: center;
+    display: none;
+  }
+  #status.ok { background: #E4F5EE; color: var(--teal); display: block; }
+  #status.err { background: #FBEAE8; color: var(--danger); display: block; }
+  #status.loading { background: #EEF2F7; color: var(--navy); display: block; }
+
+  .historial {
+    margin-top: 18px;
+    font-size: 13px;
+    color: #556;
+  }
+  .historial ul { list-style: none; padding: 0; margin: 6px 0 0; }
+  .historial li { padding: 4px 0; border-bottom: 1px solid #eee; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Checador de Pasantes de Enfermería</h1>
+  <p>Centro Médico Galerías Aguascalientes</p>
+</header>
+
+<div class="card">
+  <label for="selectNombre">Selecciona tu nombre</label>
+  <select id="selectNombre">
+    <option value="">Cargando lista...</option>
+  </select>
+
+  <div class="video-wrap">
+    <video id="video" autoplay playsinline muted></video>
+    <canvas id="canvas"></canvas>
+  </div>
+
+  <button class="btn btn-primary" id="btnRegistrar" disabled>Registrar check-in</button>
+
+  <div id="status"></div>
+
+  <div class="historial" id="historial"></div>
+</div>
+
+<script>
+// ⚠️ Reemplaza con la URL de tu Apps Script desplegado como aplicación web
+const API_URL = 'PEGA_AQUI_LA_URL_DE_TU_APPS_SCRIPT_DESPLEGADO';
+
+const video = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const selectNombre = document.getElementById('selectNombre');
+const btnRegistrar = document.getElementById('btnRegistrar');
+const statusDiv = document.getElementById('status');
+const historialDiv = document.getElementById('historial');
+
+let streamActivo = null;
+
+function mostrarStatus(mensaje, tipo) {
+  statusDiv.className = tipo;
+  statusDiv.textContent = mensaje;
+}
+
+// --- Iniciar webcam ---
+async function iniciarCamara() {
+  try {
+    streamActivo = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+    video.srcObject = streamActivo;
+  } catch (err) {
+    mostrarStatus('No se pudo acceder a la cámara. Revisa los permisos del navegador.', 'err');
+  }
+}
+
+// --- Cargar lista de pasantes ---
+async function cargarPasantes() {
+  try {
+    const resp = await fetch(API_URL + '?accion=pasantes&t=' + Date.now());
+    const data = await resp.json();
+    selectNombre.innerHTML = '<option value="">-- Selecciona --</option>';
+    if (data.ok && data.pasantes.length) {
+      data.pasantes.forEach(nombre => {
+        const opt = document.createElement('option');
+        opt.value = nombre;
+        opt.textContent = nombre;
+        selectNombre.appendChild(opt);
+      });
+    } else {
+      selectNombre.innerHTML = '<option value="">Sin pasantes registrados</option>';
+    }
+  } catch (err) {
+    selectNombre.innerHTML = '<option value="">Error al cargar lista</option>';
+    mostrarStatus('No se pudo conectar con el servidor.', 'err');
+  }
+}
+
+// --- Cargar historial reciente del pasante seleccionado ---
+async function cargarHistorial(nombre) {
+  historialDiv.innerHTML = '';
+  if (!nombre) return;
+  try {
+    const resp = await fetch(API_URL + '?accion=historial&nombre=' + encodeURIComponent(nombre) + '&t=' + Date.now());
+    const data = await resp.json();
+    if (data.ok && data.registros.length) {
+      let html = '<strong>Últimos registros:</strong><ul>';
+      data.registros.forEach(r => {
+        html += `<li>${r.fecha} ${r.hora} — ${r.tipo}</li>`;
+      });
+      html += '</ul>';
+      historialDiv.innerHTML = html;
+    }
+  } catch (err) {
+    // silencioso: el historial es informativo, no bloquea el registro
+  }
+}
+
+selectNombre.addEventListener('change', () => {
+  btnRegistrar.disabled = !selectNombre.value;
+  cargarHistorial(selectNombre.value);
+});
+
+// --- Capturar foto y enviar registro ---
+btnRegistrar.addEventListener('click', async () => {
+  const nombre = selectNombre.value;
+  if (!nombre) return;
+
+  btnRegistrar.disabled = true;
+  mostrarStatus('Registrando, no cierres esta ventana...', 'loading');
+
+  try {
+    // Capturar frame actual del video en el canvas
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const fotoBase64 = canvas.toDataURL('image/jpeg', 0.85);
+
+    const resp = await fetch(API_URL, {
+      method: 'POST',
+      body: JSON.stringify({ nombre: nombre, foto: fotoBase64 })
+    });
+    const data = await resp.json();
+
+    if (data.ok) {
+      mostrarStatus(`✔ ${data.mensaje}`, 'ok');
+      cargarHistorial(nombre);
+    } else {
+      mostrarStatus('Error: ' + (data.error || 'no se pudo registrar'), 'err');
+    }
+  } catch (err) {
+    mostrarStatus('Error de conexión. Intenta de nuevo.', 'err');
+  } finally {
+    btnRegistrar.disabled = false;
+  }
+});
+
+// --- Inicio ---
+iniciarCamara();
+cargarPasantes();
+</script>
+
+</body>
+</html>
